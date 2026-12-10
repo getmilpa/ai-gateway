@@ -1,5 +1,15 @@
 <?php
 
+/**
+ * This file is part of the Milpa framework.
+ *
+ * (c) Rodrigo Vicente - TeamX Agency — https://teamx.agency <hola@teamx.agency>
+ *
+ * @license Apache-2.0
+ *
+ * @link    https://github.com/getmilpa/ai-gateway
+ */
+
 declare(strict_types=1);
 
 namespace Milpa\AiGateway\Tests;
