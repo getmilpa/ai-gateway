@@ -11,6 +11,9 @@
  * @link    https://github.com/getmilpa/ai-gateway
  */
 
+
+declare(strict_types=1);
+
 namespace Milpa\AiGateway\Tests;
 
 use Milpa\AiGateway\McpClientService;
