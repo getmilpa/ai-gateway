@@ -58,7 +58,7 @@
                 "provides": [
                     "agent.model"
                 ],
-                "briefing": "This app can run the agent against a configured model.",
+                "briefing": "AI Gateway (milpa/ai-gateway) provides dual-provider OpenAI/Anthropic chat completions and governed tool loops via Milpa\\AiGateway\\LlmService and Milpa\\AiGateway\\AgentOrchestrator. Configure endpoints/secrets through `provider:declare` (never hardcode API keys in config/app.php). Supports structured responses (Milpa\\AiGateway\\StructuredOutput), input-budget guards (InputBudgetExceededException), and tool-call gates (Milpa\\AiGateway\\ToolCallGate).",
                 "contracts": {
                     "agent.model": "Milpa\\AiGateway\\LlmService"
                 }
