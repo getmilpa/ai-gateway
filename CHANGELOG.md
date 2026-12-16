@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.42.2](https://github.com/getmilpa/ai-gateway/compare/v0.42.1...v0.42.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* **manifest:** upgrade capability briefing, contracts, and metadata ([#147](https://github.com/getmilpa/ai-gateway/issues/147)) ([5e32163](https://github.com/getmilpa/ai-gateway/commit/5e3216335fd19eae13669c9df0b94baee545fad7))
+
 ## [0.42.1](https://github.com/getmilpa/ai-gateway/compare/v0.42.0...v0.42.1) (2026-10-11)
 
 
