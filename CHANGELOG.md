@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.42.3](https://github.com/getmilpa/ai-gateway/compare/v0.42.2...v0.42.3) (2026-12-19)
+
+
+### Bug Fixes
+
+* Reject incomplete checks or active workflows when the release guard times out.
+
 ## [0.42.2](https://github.com/getmilpa/ai-gateway/compare/v0.42.1...v0.42.2) (2026-12-16)
 
 
