@@ -104,7 +104,7 @@ final class ProviderWindow
     public function __construct(string $baseUrl, ?callable $fetch = null)
     {
         $this->root = ProviderEndpoint::root($baseUrl);
-        $this->fetch = $fetch ?? self::httpFetcher();
+        $this->fetch = $fetch ?? ProviderEndpoint::httpFetcher(self::TIMEOUT_SECONDS);
     }
 
     /**
@@ -194,19 +194,5 @@ final class ProviderWindow
     private static function positiveInt(mixed $value): ?int
     {
         return \is_int($value) && $value > 0 ? $value : null;
-    }
-
-
-    /** The production fetcher: a plain GET with a short ceiling, `null` on any failure. */
-    private static function httpFetcher(): callable
-    {
-        return static function (string $url): ?string {
-            $context = stream_context_create([
-                'http' => ['timeout' => self::TIMEOUT_SECONDS, 'header' => 'User-Agent: milpa/ai-gateway'],
-            ]);
-            $body = @file_get_contents($url, false, $context);
-
-            return $body === false ? null : $body;
-        };
     }
 }

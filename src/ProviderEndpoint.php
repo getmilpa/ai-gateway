@@ -56,4 +56,24 @@ final class ProviderEndpoint
 
         return $parts['scheme'] . '://' . $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '') . ($parts['path'] ?? '');
     }
+
+    /**
+     * Both provider probes use the same bounded GET. Each reader keeps
+     * its own distinction between an empty document and no answer.
+     *
+     * @return \Closure(string): ?string
+     *
+     * @internal
+     */
+    public static function httpFetcher(int $timeout): \Closure
+    {
+        return static function (string $url) use ($timeout): ?string {
+            $context = stream_context_create([
+                'http' => ['timeout' => $timeout, 'header' => 'User-Agent: milpa/ai-gateway'],
+            ]);
+            $body = @file_get_contents($url, false, $context);
+
+            return $body === false ? null : $body;
+        };
+    }
 }
