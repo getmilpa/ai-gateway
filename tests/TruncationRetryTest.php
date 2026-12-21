@@ -45,9 +45,11 @@ final class TruncationRetryTest extends TestCase
         $last = $this->lastUserLine($provider, $retry);
         self::assertStringContainsString('reached the output limit of 8192 tokens', $last);
         self::assertStringContainsString('Nothing from it was executed', $last);
+        self::assertStringContainsString('one small section or one bounded tool call', $last);
+        self::assertStringNotContainsString('partial_only', json_encode($retry, JSON_THROW_ON_ERROR));
         self::assertSame(16384, $this->limit($provider, $retry), 'the window has room: the retry gets twice the reserve');
 
-        self::assertStringNotContainsString('reached the output limit', json_encode($bodies[2]), 'the nudge rides the retry only');
+        self::assertStringNotContainsString('reached the output limit', json_encode($bodies[2], JSON_THROW_ON_ERROR), 'the nudge rides the retry only');
     }
 
     #[DataProvider('transports')]
@@ -62,6 +64,7 @@ final class TruncationRetryTest extends TestCase
             self::fail('A second truncation became an answer.');
         } catch (OutputTruncatedException $e) {
             self::assertTrue($e->retried);
+            self::assertNull($e->lastStep);
             self::assertSame(16384, $e->maxTokens, 'the limit the RETRY asked for');
             self::assertStringContainsString('after one shortened retry', $e->getMessage());
         }
@@ -97,10 +100,34 @@ final class TruncationRetryTest extends TestCase
             self::fail('A truncated reply became an answer with no step left.');
         } catch (OutputTruncatedException $e) {
             self::assertFalse($e->retried);
+            self::assertSame(1, $e->lastStep);
             self::assertSame(8192, $e->maxTokens);
         }
         self::assertCount(1, $bodies, 'no step left, no retry');
         self::assertSame(RunEnd::OutputTruncated, $loop->termination()?->reason);
+    }
+
+    #[DataProvider('transports')]
+    public function testTheTwelfthAndLastStepCannotRetryOrDispatchTheCutCalls(string $provider, bool $stream): void
+    {
+        $bodies = [];
+        $script = [...array_fill(0, 11, 'tools'), 'truncated', 'final'];
+        $client = $this->client($provider, $stream, $bodies, $script);
+        $loop = new AgentOrchestrator($this->gateway($client, $provider, $stream), $this->mcp(self::exactly(22)), maxSteps: 12);
+
+        try {
+            $loop->run('Keep writing until complete.');
+            self::fail('A twelfth cut was treated as a complete response.');
+        } catch (OutputTruncatedException $e) {
+            self::assertSame(12, $e->lastStep);
+            self::assertFalse($e->retried);
+            self::assertSame(4096, $e->maxTokens);
+            self::assertSame($provider === 'anthropic' ? 'max_tokens' : 'length', $e->stopReason);
+            self::assertStringContainsString('12/12', $e->getMessage());
+        }
+        self::assertCount(12, $bodies);
+        self::assertSame(RunEnd::OutputTruncated, $loop->termination()?->reason);
+        self::assertStringNotContainsString('reached the output limit', json_encode($bodies, JSON_THROW_ON_ERROR));
     }
 
     public function testTheRetryIsPerCallNotPerLeg(): void
@@ -120,6 +147,7 @@ final class TruncationRetryTest extends TestCase
         $loop = new AgentOrchestrator($this->gateway($client, 'openai', false), $this->mcp(self::never()));
 
         self::assertStringEndsWith('Complete.', $loop->run('Answer.'));
+        self::assertStringContainsString('one small section or one bounded tool call', $this->lastUserLine('openai', $bodies[1]));
         self::assertSame([4096, 4096], array_map(fn (array $b): int => $this->limit('openai', $b), $bodies));
     }
 
@@ -160,7 +188,11 @@ final class TruncationRetryTest extends TestCase
     {
         $mcp = $this->createMock(McpClientService::class);
         $mcp->method('getToolSummaries')->willReturn([['name' => 'write', 'description' => 'Write', 'inputSchema' => []]]);
-        $mcp->expects($calls)->method('callTool')->willReturn(['ok' => true]);
+        $mcp->expects($calls)->method('callTool')->willReturnCallback(static function (string $name, array $args): array {
+            self::assertSame('write', $name);
+            self::assertSame([], $args, 'No arguments from a cut response are executable.');
+            return ['ok' => true];
+        });
 
         return $mcp;
     }
@@ -184,7 +216,7 @@ final class TruncationRetryTest extends TestCase
         $last = end($messages);
         self::assertSame('user', $last['role'], 'a user-role line: qwen rejects a system message that is not first');
 
-        return \is_string($last['content']) ? $last['content'] : json_encode($last['content']);
+        return \is_string($last['content']) ? $last['content'] : json_encode($last['content'], JSON_THROW_ON_ERROR);
     }
 
     /** @param 'truncated'|'tools'|'final' $kind */
@@ -192,20 +224,20 @@ final class TruncationRetryTest extends TestCase
     {
         $tools = $kind !== 'final';
         $truncated = $kind === 'truncated';
-        $calls = array_map(static fn (int $id): array => ['id' => 'call-' . $id, 'type' => 'function', 'function' => ['name' => 'write', 'arguments' => '{}']], [1, 2]);
+        $calls = array_map(static fn (int $id): array => ['id' => 'call-' . $id, 'type' => 'function', 'function' => ['name' => 'write', 'arguments' => $truncated ? '{"partial_only":true}' : '{}']], [1, 2]);
         $message = ['role' => 'assistant', 'content' => $tools ? '' : 'Complete.'];
         if ($tools) {
             $message['tool_calls'] = $calls;
         }
         $reason = $truncated ? 'length' : ($tools ? 'tool_calls' : 'stop');
         if ($provider === 'anthropic') {
-            $content = $tools ? array_map(static fn (array $call): array => ['type' => 'tool_use', 'id' => $call['id'], 'name' => 'write', 'input' => new \stdClass()], $calls) : [['type' => 'text', 'text' => 'Complete.']];
+            $content = $tools ? array_map(static fn (array $call): array => ['type' => 'tool_use', 'id' => $call['id'], 'name' => 'write', 'input' => $truncated ? ['partial_only' => true] : new \stdClass()], $calls) : [['type' => 'text', 'text' => 'Complete.']];
 
-            return new Response(200, [], json_encode(['content' => $content, 'stop_reason' => $truncated ? 'max_tokens' : ($tools ? 'tool_use' : 'end_turn'), 'usage' => ['input_tokens' => $promptTokens, 'output_tokens' => 7]]));
+            return new Response(200, [], json_encode(['content' => $content, 'stop_reason' => $truncated ? 'max_tokens' : ($tools ? 'tool_use' : 'end_turn'), 'usage' => ['input_tokens' => $promptTokens, 'output_tokens' => 7]], JSON_THROW_ON_ERROR));
         }
         $usage = ['prompt_tokens' => $promptTokens, 'completion_tokens' => 7];
         if (!$stream) {
-            return new Response(200, [], json_encode(['choices' => [['message' => $message, 'finish_reason' => $reason]], 'usage' => $usage]));
+            return new Response(200, [], json_encode(['choices' => [['message' => $message, 'finish_reason' => $reason]], 'usage' => $usage], JSON_THROW_ON_ERROR));
         }
         foreach ($message['tool_calls'] ?? [] as $i => $call) {
             $message['tool_calls'][$i]['index'] = $i;

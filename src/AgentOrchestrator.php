@@ -168,8 +168,8 @@ class AgentOrchestrator
      * reply hit. It rides a user-role message: qwen's template rejects a system message that is not first (0185).
      */
     private const OUTPUT_TRUNCATED_NUDGE = 'Your previous reply reached the output limit of %d tokens and was discarded. '
-        . 'Nothing from it was executed. Reply again, shorter: one tool call at a time, brief reasoning, and write a '
-        . 'large file as several small edits instead of one.';
+        . 'Nothing from it was executed. Send only one small section or one bounded tool call in this reply. '
+        . 'Keep reasoning brief. Split large files across replies and wait for each result.';
 
     private LlmService $llm;
     private GatedToolCalls $mcpClient;
@@ -239,11 +239,11 @@ class AgentOrchestrator
     /** End one judged answer without retries, presentation prefixes or altered progress.
      * @param array<string,mixed>|null $receipt the original pending progress receipt
      */
-    private function judgeAnswer(string $candidate, ?array $receipt): string
+    private function judgeAnswer(AnswerJudge $judge, string $candidate, ?array $receipt): string
     {
         $hash = hash('sha256', $candidate);
         try {
-            $verdict = $this->answerJudge->judge($candidate);
+            $verdict = $judge->judge($candidate);
             if ($verdict->candidateSha256 !== $hash) {
                 throw new \UnexpectedValueException('The answer judge returned a verdict for another candidate.');
             }
@@ -791,14 +791,13 @@ class AgentOrchestrator
             return $this->generateResponse($prompt, $tools, $messages);
         } catch (OutputTruncatedException $cut) {
             if (!$mayRetry) {
-                $this->log("Step $step: reply cut at {$cut->maxTokens} output tokens and no step is left for a retry — the leg ends");
-
-                throw $cut;
+                $last = new OutputTruncatedException($cut->provider, $cut->maxTokens, $cut->stopReason, lastStep: $step + 1);
+                $this->log("Final step {$last->lastStep}/{$this->maxSteps} reached the output limit of {$last->maxTokens} tokens. No retry remains.");
+                throw $last;
             }
             // The provider counted the request it cut: that count is the best ruler for the room left.
             $this->calibrate($this->lastPromptTokens(), $messages, $tools);
-            $retry = $messages;
-            $retry[] = ['role' => 'user', 'content' => sprintf(self::OUTPUT_TRUNCATED_NUDGE, $cut->maxTokens)];
+            $retry = [...$messages, ['role' => 'user', 'content' => sprintf(self::OUTPUT_TRUNCATED_NUDGE, $cut->maxTokens)]];
             $limit = $this->truncationRetryOutputTokens($tools, $retry);
             $this->log("Step $step: reply cut at {$cut->maxTokens} output tokens — one shortened retry with a limit of $limit");
 
@@ -1109,7 +1108,7 @@ class AgentOrchestrator
     {
         if ($this->rendererRegistry && $this->toolContext) {
             $rendered = $this->rendererRegistry->render($result, $this->toolContext);
-            return is_string($rendered) ? $rendered : json_encode($rendered, JSON_UNESCAPED_UNICODE);
+            return is_string($rendered) ? $rendered : json_encode($rendered, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         }
         // Fallback to JSON if no renderer
         return $result->toJson();
@@ -1650,7 +1649,7 @@ class AgentOrchestrator
                     && (str_starts_with(trim($finalResponse), self::HOUSE_DEBT_MARKER)
                         || str_starts_with(trim($finalResponse), self::ABANDON_MARKER));
                 if ($this->answerJudge !== null && !$recoveryMarker) {
-                    return $this->judgeAnswer(\is_string($finalResponse) ? $finalResponse : '', $noticeThisCall['receipt'] ?? null);
+                    return $this->judgeAnswer($this->answerJudge, \is_string($finalResponse) ? $finalResponse : '', $noticeThisCall['receipt'] ?? null);
                 }
 
                 // ── THE ENFORCEMENT OF THE FORCED CHOICE (greenhouse decisions/0185) ────────────
