@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.42.4](https://github.com/getmilpa/ai-gateway/compare/v0.42.3...v0.42.4) (2026-12-21)
+
+
+### Bug Fixes
+
+* **ai-gateway:** distinguish a final cut from an exhausted retry ([#152](https://github.com/getmilpa/ai-gateway/issues/152)) ([05918c0](https://github.com/getmilpa/ai-gateway/commit/05918c0ec24bb3a92aa9aab027b68a12e3c67ee0))
+
 ## [0.42.3](https://github.com/getmilpa/ai-gateway/compare/v0.42.2...v0.42.3) (2026-12-19)
 
 
