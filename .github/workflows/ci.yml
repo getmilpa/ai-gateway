@@ -46,15 +46,47 @@ jobs:
           composer licenses --no-dev --format=json | php -r '$d=json_decode(stream_get_contents(STDIN),true)?:[];$allow="~^(MIT|BSD-[0-9].*|Apache-2\\.0|ISC)$~";$bad=[];foreach(($d["dependencies"]??[]) as $n=>$i){$ls=(array)($i["license"]??[]);if($ls===[]){$bad[]="$n: (none declared)";continue;}$ok=false;foreach($ls as $l){if(preg_match($allow,(string)$l)){$ok=true;break;}}if(!$ok)$bad[]="$n: ".implode(" OR ",$ls);}if($bad){fwrite(STDERR,"Disallowed dependency licenses (only MIT/BSD/Apache-2.0/ISC allowed):\n- ".implode("\n- ",$bad)."\n");exit(1);}echo "license gate ok: ".count($d["dependencies"]??[])." runtime deps, each offered under MIT/BSD/Apache-2.0/ISC\n";'
 
       - name: PHP syntax
-        run: find src tests tools -name '*.php' -print0 | xargs -0 -n1 php -l >/dev/null
+        run: |
+          set -euo pipefail
+          list="$RUNNER_TEMP/php-files" log="$RUNNER_TEMP/php-lint.log"
+          find src tests tools -name '*.php' -print0 > "$list"
+          # One process reads many files (PHP 8.3+); an older PHP would read only the first. So a zero exit is
+          # not enough: every file listed has to come back with its own clean line.
+          if ! xargs -0 -n 200 php -l < "$list" > "$log"; then
+            grep -v '^No syntax errors detected in ' "$log" || true
+            exit 1
+          fi
+          listed=$(tr -cd '\0' < "$list" | wc -c)
+          clean=$(grep -c '^No syntax errors detected in ' "$log" || true)
+          echo "php -l: $clean of $listed files parse"
+          [ "$listed" -gt 0 ] && [ "$clean" -eq "$listed" ]
 
-      - name: Code style (family standard, php-cs-fixer dry-run)
-        env:
-          PHP_CS_FIXER_IGNORE_ENV: 1
-        run: vendor/bin/php-cs-fixer fix --dry-run --diff
+      - name: Code style (family standard, php-cs-fixer dry-run) and PHPStan
+        shell: bash
+        run: |
+          set -euo pipefail
+          logs=$(mktemp -d)
+          trap 'rm -rf -- "$logs"' EXIT
+          PHP_CS_FIXER_IGNORE_ENV=1 vendor/bin/php-cs-fixer fix --dry-run --diff >"$logs/style" 2>&1 &
+          style_pid=$!
+          vendor/bin/phpstan analyse src --no-progress >"$logs/stan" 2>&1 &
+          stan_pid=$!
 
-      - name: PHPStan
-        run: vendor/bin/phpstan analyse src --no-progress
+          # Always collect both results before reporting either failure.
+          style_rc=0
+          stan_rc=0
+          wait "$style_pid" || style_rc=$?
+          wait "$stan_pid" || stan_rc=$?
+          echo "::group::php-cs-fixer (exit $style_rc)"
+          cat "$logs/style"
+          printf '\n::endgroup::\n'
+          echo "::group::PHPStan (exit $stan_rc)"
+          cat "$logs/stan"
+          printf '\n::endgroup::\n'
+          if (( style_rc != 0 )); then
+            exit "$style_rc"
+          fi
+          exit "$stan_rc"
 
       - name: PHPUnit + coverage floor
         env:
