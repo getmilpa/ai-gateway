@@ -18,6 +18,7 @@ namespace Milpa\AiGateway\Tests;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\TestCase;
 use Milpa\AiGateway\LlmService;
+use Milpa\AiGateway\LlmTransport;
 use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestInterface;
@@ -1002,17 +1003,15 @@ class LlmServiceTest extends TestCase
         // Anchor the classifier to the shapes today's client actually surfaces: Guzzle's
         // ConnectException (refused/reset/timeout/DNS) is transport; any exception carrying
         // an HTTP response is the provider speaking and must never be retried.
-        $service = new LlmService('api-key');
-        $method = new \ReflectionMethod($service, 'isTransportFailure');
         $request = new \GuzzleHttp\Psr7\Request('POST', 'https://api.openai.com/v1/chat/completions');
 
-        self::assertTrue($method->invoke($service, new \GuzzleHttp\Exception\ConnectException('timeout', $request)));
-        self::assertTrue($method->invoke($service, self::networkFailure('reset')));
-        self::assertTrue($method->invoke($service, new \GuzzleHttp\Exception\TransferException('wire fell over')));
-        self::assertTrue($method->invoke($service, new \GuzzleHttp\Exception\RequestException('no response arrived', $request)));
-        self::assertFalse($method->invoke($service, new \GuzzleHttp\Exception\BadResponseException('400', $request, new Response(400))));
-        self::assertFalse($method->invoke($service, new FakeClientException('generic client error')));
-        self::assertFalse($method->invoke($service, new \RuntimeException('not a client exception at all')));
+        self::assertTrue(LlmTransport::isTransportFailure(new \GuzzleHttp\Exception\ConnectException('timeout', $request)));
+        self::assertTrue(LlmTransport::isTransportFailure(self::networkFailure('reset')));
+        self::assertTrue(LlmTransport::isTransportFailure(new \GuzzleHttp\Exception\TransferException('wire fell over')));
+        self::assertTrue(LlmTransport::isTransportFailure(new \GuzzleHttp\Exception\RequestException('no response arrived', $request)));
+        self::assertFalse(LlmTransport::isTransportFailure(new \GuzzleHttp\Exception\BadResponseException('400', $request, new Response(400))));
+        self::assertFalse(LlmTransport::isTransportFailure(new FakeClientException('generic client error')));
+        self::assertFalse(LlmTransport::isTransportFailure(new \RuntimeException('not a client exception at all')));
     }
 
     /** A PSR-18 network failure with the request PSR requires it to carry. */
