@@ -353,7 +353,8 @@ class LlmService implements LlmServiceInterface
         // el callback late una vez por delta real — así el spinner de una superficie viva avanza por
         // hecho, no por reloj (evidence/0307). Sin él, el camino queda IDÉNTICO: una sola petición
         // buffereada. Pedir `stream` sin consumir en vivo no gana nada, así que sólo se pide aquí.
-        if ($this->onStreamChunk !== null) {
+        $onStreamChunk = $this->onStreamChunk;
+        if ($onStreamChunk !== null) {
             $payload['stream'] = true;
             // Ask for the usage-only final chunk, so a streamed call reports its token cost the way a buffered
             // one does (greenhouse decisions/0192). Without it a provider may stream the answer and never say
@@ -383,7 +384,7 @@ class LlmService implements LlmServiceInterface
                 $streamUri = $this->uri('https://api.openai.com', '/v1/chat/completions');
                 $finishReason = null;
                 $answeredModel = null;
-                $streamMessage = $this->consumeOpenAiStream($response->getBody(), $this->onStreamChunk, $streamUsage, $finishReason, $answeredModel);
+                $streamMessage = $this->consumeOpenAiStream($response->getBody(), $onStreamChunk, $streamUsage, $finishReason, $answeredModel);
                 $this->emitReturn($streamUri, $streamUsage, $answeredModel);
                 if ($finishReason === 'length') {
                     throw new OutputTruncatedException('openai', $maxTokens);
@@ -674,7 +675,7 @@ class LlmService implements LlmServiceInterface
                     $content .= $block['text'];
                 } elseif ($block['type'] === 'tool_use') {
                     // DEBUG: Log the raw input from Anthropic
-                    $inputJson = json_encode($block['input'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                    $inputJson = json_encode($block['input'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                     $this->log("TOOL_USE block: name={$block['name']}, input_length=" . strlen($inputJson));
                     $this->log("TOOL_USE input keys: " . implode(', ', array_keys($block['input'] ?? [])));
                     $this->log("TOOL_USE full input: " . $inputJson);
