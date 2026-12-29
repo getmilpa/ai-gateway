@@ -36,6 +36,12 @@ final class ContextWindowBudget
     /** Newest tool results that never elide (the model's working set). */
     private const KEEP_RECENT_RESULTS = 4;
 
+    /** Characters an elision must save. Rewriting a result makes the provider read again everything after it. */
+    private const MIN_ELISION_SAVINGS_CHARS = 256;
+
+    /** Share of the leg budget a new batch of elisions goes down to, so the next steps fit without another one. */
+    private const ELISION_HEADROOM_FRACTION = 0.85;
+
     /** Chars-per-token heuristic shared with the rest of the family. */
     private const ESTIMATED_CHARS_PER_TOKEN = 4;
 
@@ -52,6 +58,9 @@ final class ContextWindowBudget
     private float $providerTokensPerEstimate = 1.0;
     private bool $rulerCalibrated = false;
 
+    /** Position of the newest result elided in the last request of this leg, or -1 when that one travelled whole. */
+    private int $elidedThroughIndex = -1;
+
     public function __construct(
         private readonly LlmService $llm,
         private readonly int $contextTokens = 0,
@@ -63,12 +72,13 @@ final class ContextWindowBudget
         }
     }
 
-    /** Reset leg-sticky calibration and learned budget at the start of each new leg. */
+    /** Reset leg-sticky calibration, learned budget and elision mark at the start of each new leg. */
     public function resetLeg(): void
     {
         $this->learnedLegBudgetTokens = 0;
         $this->providerTokensPerEstimate = 1.0;
         $this->rulerCalibrated = false;
+        $this->elidedThroughIndex = -1;
     }
 
     /** Declared context window in tokens, or 0 when unbounded. */
@@ -176,6 +186,11 @@ final class ContextWindowBudget
      * Bound one outgoing per-call projection to the leg budget by eliding the oldest
      * leg-internal tool results while always preserving the newest working set.
      *
+     * A request over budget first repeats the elisions the leg already sent, so it extends the
+     * previous one and the provider's prompt cache holds. Only when that is not enough does a new
+     * batch go down to {@see self::ELISION_HEADROOM_FRACTION} of the budget. A request that fits
+     * travels whole: elision is a projection, never history.
+     *
      * @param list<array<string, mixed>> $projection
      * @param list<array<string, mixed>> $tools
      *
@@ -190,26 +205,33 @@ final class ContextWindowBudget
         $budget = $this->legBudget();
         $toolsTokens = $this->estimateToolsTokens($tools);
         if ($this->requestTokens($projection, $tools) <= $budget) {
+            // The provider now holds the whole history, so the next batch has nothing to repeat.
+            $this->elidedThroughIndex = -1;
+
             return $projection;
         }
 
-        $toolIndexes = [];
-        foreach ($projection as $index => $message) {
-            if (($message['role'] ?? '') === 'tool' && \is_string($message['content'] ?? null)) {
-                $toolIndexes[] = $index;
+        $elidedTools = [];
+        $pending = [];
+        foreach (self::elisionsWorthMaking($projection) as $index => $elision) {
+            if ($index > $this->elidedThroughIndex) {
+                $pending[$index] = $elision;
+                continue;
             }
+            $projection[$index]['content'] = $elision['stub'];
+            $elidedTools[] = $elision['tool'];
         }
 
-        $elidible = \array_slice($toolIndexes, 0, max(0, \count($toolIndexes) - self::KEEP_RECENT_RESULTS));
-
-        $elidedTools = [];
-        foreach ($elidible as $index) {
-            if ($this->requestTokens($projection, $tools) <= $budget) {
-                break;
+        if ($this->requestTokens($projection, $tools) > $budget) {
+            $target = max(1, (int) floor($budget * self::ELISION_HEADROOM_FRACTION));
+            foreach ($pending as $index => $elision) {
+                if ($this->requestTokens($projection, $tools) <= $target) {
+                    break;
+                }
+                $projection[$index]['content'] = $elision['stub'];
+                $elidedTools[] = $elision['tool'];
+                $this->elidedThroughIndex = $index;
             }
-            $tool = (string) ($projection[$index]['name'] ?? 'the tool');
-            $projection[$index]['content'] = "[elided to fit the model window — re-invoke {$tool} for the full value]";
-            $elidedTools[] = $tool;
         }
 
         if ($elidedTools !== []) {
@@ -225,6 +247,33 @@ final class ContextWindowBudget
         }
 
         return $projection;
+    }
+
+    /**
+     * The stub of every result that may elide, by its position: all but the newest working set, and
+     * only where the stub saves more than {@see self::MIN_ELISION_SAVINGS_CHARS}.
+     *
+     * @param list<array<string, mixed>> $projection
+     *
+     * @return array<int, array{tool: string, stub: string}>
+     */
+    private static function elisionsWorthMaking(array $projection): array
+    {
+        $results = array_filter(
+            $projection,
+            static fn (array $message): bool => ($message['role'] ?? '') === 'tool' && \is_string($message['content'] ?? null),
+        );
+
+        $elisions = [];
+        foreach (\array_slice($results, 0, -self::KEEP_RECENT_RESULTS, true) as $index => $message) {
+            $tool = (string) ($message['name'] ?? 'the tool');
+            $stub = "[elided to fit the model window — re-invoke {$tool} for the full value]";
+            if (mb_strlen($message['content'], 'UTF-8') > mb_strlen($stub, 'UTF-8') + self::MIN_ELISION_SAVINGS_CHARS) {
+                $elisions[$index] = ['tool' => $tool, 'stub' => $stub];
+            }
+        }
+
+        return $elisions;
     }
 
     /**
