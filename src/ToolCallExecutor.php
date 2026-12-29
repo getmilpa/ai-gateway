@@ -48,6 +48,7 @@ final class ToolCallExecutor
      * @param (\Closure(string, array<string, mixed>, mixed): mixed)|null $continuation
      * @param \Closure(string, mixed, string): void                       $onUnoffered
      * @param \Closure(string): void                                      $log
+     * @param bool                                                        $houseMove     true when the house itself played this batch (opening move or continuation), so lazy schema discovery never intercepts a verified call the house already holds
      *
      * @return array{end: ?RunEnd, answer: ?string, lastResult: ?ToolResult, continued: list<mixed>}
      */
@@ -62,6 +63,7 @@ final class ToolCallExecutor
         \Closure $onUnoffered,
         \Closure $log,
         int $step,
+        bool $houseMove = false,
     ): array {
         $toolNames = array_map(static fn (array $tc): string => (string) $tc['function']['name'], $toolCalls);
         $log("Step $step: 🔧 TOOL CALLS DETECTED (" . \count($toolCalls) . '): ' . implode(', ', $toolNames));
@@ -109,14 +111,25 @@ final class ToolCallExecutor
             $argsJson = json_encode($functionArgs, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             $log("Step $step: 🔧 EXECUTING tool='$functionName' args=$argsJson");
 
+            $houseMoveTool = null;
             if ($this->lazyTools && ($functionName === 'describe_tool' || !\in_array($functionName, $unlockedTools, true))) {
-                $described = LazyToolCatalogue::describe($functionName, $functionArgs, $this->mcpClient->getToolSummaries(), $unlockedTools);
-                if ($described['unlocked'] !== null) {
-                    $log("Step $step: 📖 described + unlocked '{$described['unlocked']}'");
-                }
-                $messages[] = ['role' => 'tool', 'tool_call_id' => $toolCall['id'], 'name' => $functionName, 'content' => $described['output']];
+                $summaries = $this->mcpClient->getToolSummaries();
+                if (
+                    $houseMove
+                    && \is_string($functionName)
+                    && $functionName !== 'describe_tool'
+                    && \in_array($functionName, array_column($summaries, 'name'), true)
+                ) {
+                    $houseMoveTool = $functionName;
+                } else {
+                    $described = LazyToolCatalogue::describe($functionName, $functionArgs, $summaries, $unlockedTools);
+                    if ($described['unlocked'] !== null) {
+                        $log("Step $step: 📖 described + unlocked '{$described['unlocked']}'");
+                    }
+                    $messages[] = ['role' => 'tool', 'tool_call_id' => $toolCall['id'], 'name' => $functionName, 'content' => $described['output']];
 
-                continue;
+                    continue;
+                }
             }
 
             $ran = false;
@@ -164,6 +177,9 @@ final class ToolCallExecutor
                     }
                 }
                 $ran = true;
+                if ($houseMoveTool !== null && !\in_array($houseMoveTool, $unlockedTools, true)) {
+                    $unlockedTools[] = $houseMoveTool;
+                }
             } catch (ToolCallRefused $e) {
                 if (!$e->optionRemoved) {
                     $log("Step $step: 🚧 TOOL REFUSED '$functionName': " . $e->getMessage());
