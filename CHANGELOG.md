@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.42.5](https://github.com/getmilpa/ai-gateway/compare/v0.42.4...v0.42.5) (2026-12-29)
+
+
+### Bug Fixes
+
+* **budget:** skip tiny tool results during elision and batch with a leg watermark ([#162](https://github.com/getmilpa/ai-gateway/issues/162)) ([694bdb7](https://github.com/getmilpa/ai-gateway/commit/694bdb7d040b085d391b427566a6737bdeda353a))
+* **lazy-tools:** execute house opening moves and continuations directly ([#160](https://github.com/getmilpa/ai-gateway/issues/160)) ([798291e](https://github.com/getmilpa/ai-gateway/commit/798291e29f79804eba213b45c849a61412a0cf4f))
+
 ## [0.42.4](https://github.com/getmilpa/ai-gateway/compare/v0.42.3...v0.42.4) (2026-12-21)
 
 
