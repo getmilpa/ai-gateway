@@ -300,6 +300,7 @@ class AgentOrchestrator
                     $this->tellOfAnUnofferedCall(...),
                     $this->log(...),
                     $i,
+                    $reply['houseMove'],
                 );
                 if ($batch['lastResult'] !== null) {
                     $this->lastToolResult = $batch['lastResult'];
@@ -402,7 +403,7 @@ class AgentOrchestrator
      * @param list<array<string, mixed>>                                                                                                   $unbounded
      * @param array{notice: string, receipt: array<string, mixed>, recovery?: 'pending'|'exhausted', complete?: bool, epilogue?: int}|null $noticeThisCall
      *
-     * @return array{response: array<string, mixed>, projection: list<array<string, mixed>>, terminal: ?string}
+     * @return array{response: array<string, mixed>, projection: list<array<string, mixed>>, terminal: ?string, houseMove: bool}
      */
     private function requestModelReply(
         string $prompt,
@@ -415,7 +416,7 @@ class AgentOrchestrator
         $response = $this->openingMove;
         $this->openingMove = null;
         if ($response !== null) {
-            return ['response' => $response, 'projection' => $projection, 'terminal' => null];
+            return ['response' => $response, 'projection' => $projection, 'terminal' => null, 'houseMove' => true];
         }
 
         try {
@@ -458,6 +459,7 @@ class AgentOrchestrator
                             'progressReceipt' => $noticeThisCall['receipt'] ?? null,
                             'recovery' => $noticeThisCall['recovery'] ?? null,
                         ]),
+                        'houseMove' => false,
                     ];
                 }
                 [$response, $projection] = $healed;
@@ -477,12 +479,13 @@ class AgentOrchestrator
                     'progressReceipt' => $noticeThisCall['receipt'] ?? null,
                     'recovery' => $noticeThisCall['recovery'] ?? null,
                 ]),
+                'houseMove' => false,
             ];
         }
 
         $this->budget->calibrateFromLastUsage($projection, $tools);
 
-        return ['response' => $response, 'projection' => $projection, 'terminal' => null];
+        return ['response' => $response, 'projection' => $projection, 'terminal' => null, 'houseMove' => false];
     }
 
     /**
